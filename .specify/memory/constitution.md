@@ -1,5 +1,16 @@
 <!--
 Sync Impact Report
+- Version change: 1.2.0 → 1.3.0 (MINOR: materially expanded guidance)
+- Modified principles:
+  - III. Data & Payment Security — native mobile clients (header `X-Client: mobile`) may carry the
+    refresh token in JSON bodies and must keep it in OS secure storage; browsers keep the cookie
+- Added sections: none
+- Removed sections: none
+- Deferred TODOs: none
+- Templates requiring follow-up: none
+- Driven by: specs/009-mobile-token-auth (MangiMall Flutter app)
+
+Previous report (1.2.0):
 - Version change: 1.1.0 → 1.2.0 (MINOR: materially expanded guidance)
 - Modified principles:
   - I. Role Separation & Least Privilege — records the existing Rider role, so the system now
@@ -68,7 +79,10 @@ Passwords MUST be hashed (never stored/logged in plaintext). Payment methods MUS
 raw card numbers or CVV/CVC, including in mocked or development payment flows — store only
 non-sensitive references (method, status, amount, an opaque transaction reference). Authentication
 tokens MUST follow least-exposure storage: short-lived access tokens held in memory on the
-frontend only, refresh tokens set as httpOnly/Secure/SameSite cookies. Secrets (DB credentials,
+frontend only, refresh tokens set as httpOnly/Secure/SameSite cookies. Native mobile clients
+identifying with `X-Client: mobile` MAY receive and send the refresh token in JSON bodies instead,
+and MUST store it only in OS-provided secure storage (Keychain/Keystore); browser clients MUST keep
+the httpOnly cookie. Rotation and blacklisting apply identically in both modes. Secrets (DB credentials,
 signing keys) MUST come from environment variables, never committed to the repository. Rationale:
 "secure access to consumer's confidential data" is a named non-functional requirement in the
 source SRS, and payment data is the highest-consequence category to get wrong.
@@ -150,4 +164,4 @@ guidance; PATCH: wording/clarification only), and MUST update `Last Amended`. Ev
 and `/speckit-implement` stage MUST be checked against these principles as part of its own review
 step described in Principle V, rather than deferring compliance review to a separate audit.
 
-**Version**: 1.2.0 | **Ratified**: 2026-09-14 | **Last Amended**: 2026-11-06
+**Version**: 1.3.0 | **Ratified**: 2026-09-14 | **Last Amended**: 2026-11-30
