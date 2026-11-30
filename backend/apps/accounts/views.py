@@ -1,9 +1,13 @@
 """Shared token-issuance plumbing (task T014).
 
 Not a routed endpoint on its own — reused by the register/login/refresh views built in later
-phases. Access tokens go in the JSON response body only (held in memory on the frontend); refresh
-tokens are set *exclusively* as an httpOnly/Secure/SameSite cookie, never in a JSON body
-(Constitution Principle III, research.md §1).
+phases. Access tokens go in the JSON response body only (held in memory on the frontend). For
+browsers, refresh tokens are set *exclusively* as an httpOnly/Secure/SameSite cookie, never in a
+JSON body (Constitution Principle III, research.md §1).
+
+Native mobile clients that send `X-Client: mobile` get the refresh token in the JSON body instead
+and send it back in the body; they keep it in OS secure storage (Constitution III v1.3.0,
+specs/009-mobile-token-auth). The two modes never mix: a mobile request ignores the cookie.
 """
 
 from django.conf import settings
@@ -86,6 +90,25 @@ class TokenResponseMixin:
     def get_refresh_token_from_cookie(self, request):
         return request.COOKIES.get(settings.REFRESH_TOKEN_COOKIE_NAME)
 
+    # --- Mobile token mode (spec 009) -----------------------------------------------------
+
+    def is_mobile_client(self, request):
+        return request.headers.get("X-Client", "").strip().lower() == "mobile"
+
+    def attach_refresh(self, request, response, refresh_token):
+        """Mobile: refresh token in the JSON body. Web: httpOnly cookie (unchanged)."""
+        if self.is_mobile_client(request):
+            response.data["refresh"] = refresh_token
+        else:
+            self.set_refresh_cookie(response, refresh_token)
+
+    def read_refresh(self, request):
+        """Mobile: the body's `refresh` field (never the cookie). Web: the cookie."""
+        if self.is_mobile_client(request):
+            token = request.data.get("refresh") if hasattr(request.data, "get") else None
+            return token if isinstance(token, str) and token else None
+        return self.get_refresh_token_from_cookie(request)
+
 
 class RegisterCustomerView(TokenResponseMixin, APIView):
     permission_classes = [AllowAny]
@@ -115,7 +138,7 @@ class RegisterCustomerView(TokenResponseMixin, APIView):
             {"access": access, "user": UserProfileSerializer(user).data},
             status=status.HTTP_201_CREATED,
         )
-        self.set_refresh_cookie(response, refresh)
+        self.attach_refresh(request, response, refresh)
         # A guest who signs up mid-shopping keeps what they put in their cart.
         return merge_guest_cart(request, user, response)
 
@@ -157,7 +180,7 @@ class RegisterVendorView(TokenResponseMixin, APIView):
             },
             status=status.HTTP_200_OK if upgraded else status.HTTP_201_CREATED,
         )
-        self.set_refresh_cookie(response, refresh)
+        self.attach_refresh(request, response, refresh)
         return response
 
 
@@ -205,17 +228,18 @@ class LoginView(TokenResponseMixin, APIView):
             },
             status=status.HTTP_200_OK,
         )
-        self.set_refresh_cookie(response, refresh)
+        self.attach_refresh(request, response, refresh)
         # A guest who signs in mid-shopping keeps what they put in their cart.
         return merge_guest_cart(request, user, response)
 
 
 class LogoutView(TokenResponseMixin, APIView):
-    # Acts only on the refresh cookie, so it works even after the access token is gone.
+    # Acts only on the refresh token (cookie, or body in mobile mode), so it works even after the
+    # access token is gone.
     permission_classes = [AllowAny]
 
     def post(self, request):
-        raw_refresh = self.get_refresh_token_from_cookie(request)
+        raw_refresh = self.read_refresh(request)
         if raw_refresh:
             try:
                 token = RefreshToken(raw_refresh)
@@ -228,7 +252,8 @@ class LogoutView(TokenResponseMixin, APIView):
                     record(AuditAction.LOGOUT, request=request, actor=user, target=user)
 
         response = Response(status=status.HTTP_204_NO_CONTENT)
-        self.clear_refresh_cookie(response)
+        if not self.is_mobile_client(request):
+            self.clear_refresh_cookie(response)
         return response
 
 
@@ -236,7 +261,7 @@ class RefreshView(TokenResponseMixin, APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        raw_refresh = self.get_refresh_token_from_cookie(request)
+        raw_refresh = self.read_refresh(request)
         if not raw_refresh:
             return Response(
                 {"detail": "Refresh token missing."}, status=status.HTTP_401_UNAUTHORIZED
@@ -250,7 +275,7 @@ class RefreshView(TokenResponseMixin, APIView):
         data = serializer.validated_data
 
         response = Response({"access": data["access"]}, status=status.HTTP_200_OK)
-        self.set_refresh_cookie(response, data.get("refresh", raw_refresh))
+        self.attach_refresh(request, response, data.get("refresh", raw_refresh))
         return response
 
 
